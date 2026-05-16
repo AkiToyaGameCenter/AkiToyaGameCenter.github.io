@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>9*9 扫雷游戏</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: "微软雅黑", sans-serif;
+        }
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f0f0f0;
+            padding-top: 30px;
+            position: relative;
+        }
+        /* 顶部状态栏：剩余雷数 + 重开按钮 */
+        .status-bar {
+            display: flex;
+            align-items: center;
+            gap: 30px;
+            margin-bottom: 15px;
+            font-size: 20px;
+            font-weight: bold;
+            z-index: 99;
+            position: relative;
+        }
+        #mineCount {
+            color: #e53e3e;
+        }
+        #restartBtn {
+            padding: 8px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            background: #4299e1;
+            color: #fff;
+            border: none;
+            border-radius: 4px;
+        }
+        #restartBtn:hover {
+            background: #3182ce;
+        }
+        /* 游戏棋盘容器 */
+        .game-box {
+            display: grid;
+            grid-template-columns: repeat(9, 40px);
+            gap: 2px;
+            background-color: #999;
+            padding: 2px;
+            position: relative;
+            z-index: 10;
+        }
+        /* 每个格子样式 */
+        .cell {
+            width: 40px;
+            height: 40px;
+            background-color: #bbb;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            font-weight: bold;
+            cursor: pointer;
+            border-top: 3px solid #fff;
+            border-left: 3px solid #fff;
+            border-right: 3px solid #777;
+            border-bottom: 3px solid #777;
+        }
+        /* 已翻开的格子 */
+        .cell.open {
+            border: 1px solid #999;
+            background-color: #ddd;
+            cursor: default;
+        }
+        /* 数字颜色区分 */
+        .num1 { color: blue; }
+        .num2 { color: green; }
+        .num3 { color: red; }
+        .num4 { color: darkblue; }
+        .num5 { color: brown; }
+        .num6 { color: teal; }
+        .num7 { color: black; }
+        .num8 { color: gray; }
+
+        /* 通关遮罩层 */
+        .win-mask {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #ffffff;
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 88;
+        }
+        /* 通关文字 */
+        .win-text {
+            font-size: 60px;
+            font-weight: bold;
+            color: #ff7700; /* 橙色字体 */
+            letter-spacing: 8px;
+        }
+        /* 失败遮罩层 */
+        .lost-mask {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #ffffff;
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 88;
+        }
+        /* 失败文字 */
+        .lost-text {
+            font-size: 60px;
+            font-weight: bold;
+            color: #ff7700; /* 橙色字体 */
+            letter-spacing: 8px;
+        }
+    </style>
+</head>
+<body>
+    <!-- 通关白屏遮罩 -->
+    <div class="win-mask" id="winMask">
+        <div class="win-text">恭喜通关</div>
+    </div>
+    <!--失败白屏遮罩-->
+    <div class="lost-mask" id="lostMask">
+        <div class="lost-text">游戏失败</div>
+    </div>
+    <!-- 状态栏：剩余地雷数 + 重开按钮 -->
+    <div class="status-bar">
+        <div>剩余地雷：<span id="mineCount">10</span></div>
+        <button id="restartBtn">重新开始</button>
+    </div>
+    <!-- 扫雷棋盘容器 -->
+    <div class="game-box" id="gameBox"></div>
+
+    <script>
+        // ====================== 常量定义 ======================
+        const ROWS = 9;        // 棋盘行数 固定9行
+        const COLS = 9;        // 棋盘列数 固定9列
+        const MINE_COUNT = 10; // 总地雷数量
+        // 周围8个方向偏移量 上下左右+四个斜角
+        const DIRECTIONS = [
+            [-1, -1], [-1, 0], [-1, 1],
+            [0, -1],          [0, 1],
+            [1, -1],  [1, 0], [1, 1]
+        ];
+
+        // ====================== 全局变量 ======================
+        let gameBox;           // 棋盘DOM容器
+        let mineCountDom;      // 剩余地雷数字DOM
+        let winMask;           // 通关遮罩层DOM
+        let cellList = [];     // 所有格子DOM数组
+        let mineMap = [];      // 地雷地图二维数组 true=有雷 false=无雷
+        let flagMap = [];      // 插旗标记二维数组 true=插旗 false=无旗
+        let openMap = [];      // 格子翻开状态二维数组 true=已翻开 false=未翻开
+        let gameOver = false;  // 游戏是否结束
+        let openCount = 0;     // 已翻开非地雷格子数量
+        let remainMine = 0;    // 剩余未标记地雷数量
+
+        // ====================== 初始化游戏 ======================
+        function initGame() {
+            // 获取DOM元素
+            gameBox = document.getElementById('gameBox');
+            mineCountDom = document.getElementById('mineCount');
+            winMask = document.getElementById('winMask');
+
+            // 隐藏通关遮罩
+            winMask.style.display = 'none';
+            lostMask.style.display = 'none';
+
+            // 重置全局变量状态
+            gameOver = false;
+            openCount = 0;
+            remainMine = MINE_COUNT;
+            cellList = [];
+            mineMap = [];
+            flagMap = [];
+            openMap = [];
+
+            // 清空棋盘旧内容
+            gameBox.innerHTML = '';
+
+            // 1. 初始化二维数组
+            for (let r = 0; r < ROWS; r++) {
+                mineMap[r] = [];
+                flagMap[r] = [];
+                openMap[r] = [];
+                for (let c = 0; c < COLS; c++) {
+                    mineMap[r][c] = false;
+                    flagMap[r][c] = false;
+                    openMap[r][c] = false;
+                }
+            }
+
+            // 2. 随机生成地雷
+            createMine();
+
+            // 3. 创建棋盘格子DOM
+            createCell();
+
+            // 4. 更新剩余地雷显示
+            updateRemainMine();
+        }
+
+        // ====================== 随机生成地雷位置 ======================
+        function createMine() {
+            let count = 0;
+            while (count < MINE_COUNT) {
+                let r = Math.floor(Math.random() * ROWS);
+                let c = Math.floor(Math.random() * COLS);
+                if (!mineMap[r][c]) {
+                    mineMap[r][c] = true;
+                    count++;
+                }
+            }
+        }
+
+        // ====================== 创建每个格子元素 ======================
+        function createCell() {
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    let cell = document.createElement('div');
+                    cell.className = 'cell';
+                    cell.dataset.row = r;
+                    cell.dataset.col = c;
+
+                    cell.addEventListener('click', () => cellClick(r, c));
+                    cell.addEventListener('contextmenu', (e) => {
+                        e.preventDefault();
+                        cellFlag(r, c);
+                    });
+
+                    gameBox.appendChild(cell);
+                    cellList.push(cell);
+                }
+            }
+        }
+
+        // ====================== 左键点击 翻开格子 ======================
+        function cellClick(r, c) {
+            if (gameOver || flagMap[r][c] || openMap[r][c]) return;
+
+            if (mineMap[r][c]) {
+                gameFail();
+                return;
+            }
+
+            openCell(r, c);
+            checkWin();
+        }
+
+        // ====================== 右键插旗/取消插旗 ======================
+        function cellFlag(r, c) {
+            if (gameOver || openMap[r][c]) return;
+
+            flagMap[r][c] = !flagMap[r][c];
+            let cell = getCellDom(r, c);
+            cell.innerText = flagMap[r][c] ? '🥕' : '';
+
+            remainMine = flagMap[r][c] ? remainMine - 1 : remainMine + 1;
+            updateRemainMine();
+
+            checkWin();
+        }
+
+        // ====================== 更新剩余地雷显示 ======================
+        function updateRemainMine() {
+            mineCountDom.innerText = remainMine;
+        }
+
+        // ====================== 翻开单个格子 + 递归空白扩散 ======================
+        function openCell(r, c) {
+            if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+            if (openMap[r][c] || flagMap[r][c]) return;
+
+            openMap[r][c] = true;
+            openCount++;
+            let cell = getCellDom(r, c);
+            cell.classList.add('open');
+
+            let mineNum = getAroundMineNum(r, c);
+            if (mineNum > 0) {
+                cell.innerText = mineNum;
+                cell.classList.add(`num${mineNum}`);
+            } else {
+                DIRECTIONS.forEach(([dr, dc]) => {
+                    openCell(r + dr, c + dc);
+                });
+            }
+        }
+
+        // ====================== 获取当前格子周围地雷数量 ======================
+        function getAroundMineNum(r, c) {
+            let num = 0;
+            DIRECTIONS.forEach(([dr, dc]) => {
+                let nr = r + dr;
+                let nc = c + dc;
+                if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS && mineMap[nr][nc]) {
+                    num++;
+                }
+            });
+            return num;
+        }
+
+        // ====================== 根据行列获取格子DOM ======================
+        function getCellDom(r, c) {
+            let index = r * COLS + c;
+            return cellList[index];
+        }
+
+        // ====================== 游戏失败逻辑 ======================
+        function gameFail() {
+            gameOver = true;
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    if (mineMap[r][c]) {
+                        let cell = getCellDom(r, c);
+                        cell.classList.add('open');
+                        cell.innerText = '💣';
+                    }
+                }
+            }
+            // 显示失败遮罩
+            setTimeout(() => {
+                lostMask.style.display = 'flex';
+            }, 1000);
+        }
+
+        // ====================== 检查游戏胜利 ======================
+        function checkWin() {
+            let allNeedOpen = ROWS * COLS - MINE_COUNT;
+            if (openCount === allNeedOpen) {
+                gameOver = true;
+                remainMine = 0;
+                updateRemainMine();
+                // 显示白屏通关遮罩
+                winMask.style.display = 'flex';
+            }
+        }
+
+        // ====================== 重新开始按钮事件 ======================
+        document.getElementById('restartBtn').addEventListener('click', initGame);
+
+        // 页面加载完成 初始化游戏
+        window.onload = initGame;
+    </script>
+</body>
+</html>
+
+# 1. 初始化 Git 仓库
+git init
+
+# 2. 添加所有文件到暂存区
+git add .
+
+# 3. 提交文件
+git commit -m "首次提交，我的H5游戏"
